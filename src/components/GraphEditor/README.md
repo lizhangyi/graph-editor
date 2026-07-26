@@ -313,7 +313,7 @@ GraphEditor/
 │   ├── idGenerator.ts       # ID 生成器
 │   └── patch.ts             # Operation → 全量数据
 ├── styles/
-│   └── index.scss           # 样式
+│   └── index.less           # 样式
 └── __tests__/
     └── useCommandManager.spec.ts
 ```

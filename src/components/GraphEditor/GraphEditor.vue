@@ -1508,6 +1508,6 @@ onBeforeUnmount(() => {
 })
 </script>
 
-<style lang="scss" scoped>
-@use './styles/index.scss';
+<style lang="less" scoped>
+@import './styles/index.less';
 </style>

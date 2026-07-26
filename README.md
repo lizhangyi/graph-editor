@@ -147,7 +147,7 @@ graph-editor/
             │   ├── idGenerator.ts       # ID 生成器
             │   └── patch.ts             # Operation → 全量数据（applyOperations，不可变）
             ├── styles/
-            │   └── index.scss           # 组件样式
+            │   └── index.less           # 组件样式
             └── __tests__/
                 └── useCommandManager.spec.ts  # 命令管理器单元测试
 ```
