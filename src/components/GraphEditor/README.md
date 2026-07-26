@@ -2,6 +2,8 @@
 
 基于 Vue 3 + TypeScript + AntV G6 4.x 的关系图编辑器组件。
 
+> **组件定位**：GraphEditor 是一个**不含外壳的纯组件内核**，只负责画布渲染、节点/边编辑、撤销/重做与增量持久化等核心能力。围绕画布的上层 UI（工具栏、侧边栏、右键浮动菜单、节点 tooltip 等）由**使用者自行实现的外壳（Shell）负责**。仓库内 `src/views/GraphDemo.vue` 是一份**完整的参考外壳样例**，演示如何用本组件的 Props / Emits / Expose API 组装出可用界面；它不是组件的一部分，可直接替换为你自己的外壳。
+
 ## 快速开始
 
 ```bash
@@ -72,7 +74,7 @@ function handleReady(graph: unknown) {
 | `showZoomControls` | `boolean` | `true` | - | 是否显示缩放控件 |
 | `gridSize` | `number` | `20` | - | 网格大小（px）；`0` 关闭网格；新建节点坐标自动吸附 |
 | `nodeShape` | `'rect' \| 'circle'` | `'rect'` | - | 默认节点形状（全局统一）；新建节点跟随此形状 |
-| `showTooltip` | `boolean` | `true` | - | 是否启用 tooltip（悬浮节点展示 `properties`） |
+| `showTooltip` | `boolean` | `true` | - | 是否在悬浮节点时 emit `nodeHover` 事件；**tooltip 的渲染由外壳完成**（见 `nodeHover`） |
 
 ## Emits
 
@@ -82,6 +84,7 @@ function handleReady(graph: unknown) {
 | `update:selectedNodeId` | `id: string \| null` | v-model 绑定；**仅单选时回填，多选 / 含边时为 `null`** |
 | `selectionChange` | `{ nodes: string[]; edges: string[] }` | 选择集合变化（节点 + 边 id 列表），用于外壳批量操作 UI |
 | `contextmenu` | `{ x: number; y: number; itemType: 'node' \| 'edge' \| 'blank'; id: string \| null }` | 右键请求；坐标为浏览器 `client` 坐标，外壳据此渲染浮动菜单 |
+| `nodeHover` | `{ id: string; label: string; properties: Record<string, unknown>; x: number; y: number } \| null` | 节点悬浮提示；悬浮时携带节点数据与屏幕 `client` 坐标，离开节点时为 `null`。**组件只发事件，tooltip 由外壳渲染** |
 | `dataChange` | `operations: Operation[]; version?: number` | 数据变更，携带增量操作与版本号 |
 | `ready` | `graphInstance: Graph` | 图实例就绪 |
 | `loading` | `status: boolean` | 加载状态 |
