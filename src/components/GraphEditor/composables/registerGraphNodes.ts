@@ -19,11 +19,12 @@ import G6, { type ModelConfig, type IGroup, type IShape, type Item } from '@antv
 import {
   RECT_NODE_TYPE,
   CIRCLE_NODE_TYPE,
+  DIAMOND_NODE_TYPE,
   DEFAULT_NODE_STYLE,
 } from './graphConfig'
 
 /** 主形状几何：尺寸属性 + 标签属性 + 四个锚点位置（均不含 style 颜色） */
-interface EditorNodeGeometry {
+export interface EditorNodeGeometry {
   /** 主形状属性（x/y/width/height 或 r），不含 fill/stroke/lineWidth */
   mainAttrs: Record<string, unknown>
   /** 标签属性（x/y/fill/textBaseline 等），不含 text 文本本身 */
@@ -32,14 +33,21 @@ interface EditorNodeGeometry {
   anchorPositions: { name: string; x: number; y: number }[]
 }
 
-/** 一种自定义节点的差异化参数 */
-interface EditorNodeOptions {
+/**
+ * 一种自定义节点的差异化参数。
+ *
+ * 使用者只需提供几何差异（主形状类型 / 尺寸 / 锚点位置 / 标签位置），锚点圆圈、
+ * 标签、hover/selected/search-highlight/path-highlight 四态高亮等全部由
+ * createEditorNodeConfig 工厂共用逻辑处理——这正是「外壳可注入任意形状且自带
+ * 锚点与高亮、拖拽建边与搜索高亮开箱可用」的扩展点。
+ */
+export interface EditorNodeOptions {
   /** 注册到 G6 的节点类型名 */
   typeName: string
   /** 主形状的 name（用于 findAllByName 定位） */
   mainShapeName: string
-  /** 主形状类型 */
-  mainShapeType: 'rect' | 'circle'
+  /** 主形状类型（G6 内置基础形状名，如 rect/circle/path 等） */
+  mainShapeType: string
   /** 矩形默认高度 / 圆形默认直径 */
   defaultSize: number
   /** 给定 size 与 label 计算几何属性 */
@@ -49,9 +57,24 @@ interface EditorNodeOptions {
 const ANCHOR_NAMES = ['anchor-top', 'anchor-bottom', 'anchor-left', 'anchor-right'] as const
 
 /**
- * 生成自定义节点的 ShapeOptions（矩形与圆形共用同一套 draw/update/setState 逻辑）
+ * 生成自定义节点的 ShapeOptions（矩形与圆形共用同一套 draw/update/setState 逻辑）。
+ *
+ * 已导出为扩展点：外壳若想新增一套节点形状，无需 fork 本文件——只需基于内置基础
+ * 形状（rect/circle/path/marker 等）提供一个 EditorNodeOptions（主形状 name/类型/
+ * 尺寸/几何），调用本工厂即可自动获得锚点 + 标签 + 四态高亮，从而与内置节点一样
+ * 支持拖拽建边与搜索/路径高亮。
+ *
+ * @example
+ * const diamond = createEditorNodeConfig({
+ *   typeName: 'graph-editor-diamond',
+ *   mainShapeName: 'node-diamond',
+ *   mainShapeType: 'path',
+ *   defaultSize: 48,
+ *   geometry: (size) => ({ ... }),
+ * })
+ * G6.registerNode('graph-editor-diamond', diamond, 'single-node')
  */
-function createEditorNodeConfig(opts: EditorNodeOptions) {
+export function createEditorNodeConfig(opts: EditorNodeOptions) {
   const { mainShapeName, mainShapeType, defaultSize, geometry } = opts
 
   const draw = (cfg: ModelConfig, group: IGroup): IShape => {
@@ -269,3 +292,71 @@ export function registerCircleNode(): void {
   isCircleNodeRegistered = true
   G6.registerNode(CIRCLE_NODE_TYPE, editorCircleNode, 'single-node')
 }
+
+/**
+ * 菱形节点几何：以内置 path 画菱形，size 控制边长（外接正方形边长），文字居中。
+ * 作为「内置扩展形状」示例，证明新增一套形状只需提供 geometry，其余锚点/标签/
+ * 高亮逻辑由工厂共用——外壳亦可用相同方式经 customNodeTypes 注入任意形状。
+ */
+const editorDiamondNode = createEditorNodeConfig({
+  typeName: DIAMOND_NODE_TYPE,
+  mainShapeName: 'node-diamond',
+  mainShapeType: 'path',
+  defaultSize: 48,
+  geometry: (size, label) => {
+    // 外接正方形边长 = size；菱形四顶点（以中心为原点）
+    const half = size / 2
+    const path = [
+      ['M', 0, -half],
+      ['L', half, 0],
+      ['L', 0, half],
+      ['L', -half, 0],
+      ['Z'],
+    ]
+    return {
+      mainAttrs: { path: path.map((seg) => seg.join(' ')).join(' ') },
+      labelAttrs: {
+        x: 0,
+        y: 0,
+        fill: '#ffffff',
+        textBaseline: 'middle',
+      },
+      anchorPositions: [
+        { name: 'anchor-top', x: 0, y: -half },
+        { name: 'anchor-bottom', x: 0, y: half },
+        { name: 'anchor-left', x: -half, y: 0 },
+        { name: 'anchor-right', x: half, y: 0 },
+      ],
+    }
+  },
+})
+
+let isDiamondRegistered = false
+
+/**
+ * 注册菱形节点（基于内置 path 增强：菱形主形状 + 文字标签居中 + 连接锚点 + 高亮态）
+ */
+export function registerDiamondNode(): void {
+  if (isDiamondRegistered) return
+  isDiamondRegistered = true
+  G6.registerNode(DIAMOND_NODE_TYPE, editorDiamondNode, 'single-node')
+}
+
+/**
+ * 解析一个 EditorNodeOptions 并把其生成的 ShapeOptions 注册到 G6。
+ * 供 useGraphInstance.createGraph 合并内核内置形状与外壳经 props.customNodeTypes
+ * 注入的自定义形状——保证所有形状都带上锚点 + 四态高亮，拖拽建边/搜索高亮开箱可用。
+ *
+ * @param opts 自定义节点参数（typeName 即 G6 注册名，同时也作为 node.type / nodeShape 的取值）
+ */
+export function registerEditorNode(opts: EditorNodeOptions): void {
+  G6.registerNode(opts.typeName, createEditorNodeConfig(opts), 'single-node')
+}
+
+/** 内置形状注册函数表（createGraph 时统一调用） */
+export const BUILTIN_NODE_REGISTRARS = [
+  registerRectNode,
+  registerCircleNode,
+  registerDiamondNode,
+]
+

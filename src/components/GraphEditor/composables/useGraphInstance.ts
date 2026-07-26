@@ -13,7 +13,6 @@ import G6, { type Graph } from '@antv/g6'
 import type { GraphData, NodeData, EdgeData } from '../types/graph'
 import {
   RECT_NODE_TYPE,
-  CIRCLE_NODE_TYPE,
   DEFAULT_NODE_STYLE,
   DEFAULT_EDGE_STYLE,
   DEFAULT_LAYOUT,
@@ -22,10 +21,19 @@ import {
   EDGE_STATE_STYLES,
   EDIT_MODES,
   DISPLAY_MODES,
+  resolveNodeType,
+  isPresetShape,
+  toSemanticType,
   type NodeShape,
 } from './graphConfig'
 import { createGridOverlay, removeGridOverlay } from './gridOverlay'
-import { registerRectNode, registerCircleNode } from './registerGraphNodes'
+import {
+  registerRectNode,
+  registerCircleNode,
+  registerDiamondNode,
+  registerEditorNode,
+  type EditorNodeOptions,
+} from './registerGraphNodes'
 
 export type { NodeShape } from './graphConfig'
 
@@ -40,10 +48,12 @@ export interface UseGraphInstanceReturn {
     mode?: 'edit' | 'display'
     layout?: Record<string, unknown>
     gridSize?: number
+    /** 外壳注入的自定义节点形状（key=typeName，value=几何参数）；合并进 G6 注册 */
+    customNodeTypes?: Record<string, EditorNodeOptions>
   }) => Graph
   /** 销毁 G6 实例 */
   destroyGraph: () => void
-  /** 渲染图数据 */
+  /** 渲染图数据（尊重节点自带 type，无 type 时回退 nodeShape） */
   renderData: (data: GraphData, nodeShape?: NodeShape) => void
   /** 获取当前 G6 保存的图数据 */
   getCurrentData: () => GraphData
@@ -70,18 +80,29 @@ export function useGraphInstance(): UseGraphInstanceReturn {
     container: HTMLDivElement,
     width: number,
     height: number,
-    options: { mode?: 'edit' | 'display'; layout?: Record<string, unknown>; gridSize?: number } = {},
+    options: {
+      mode?: 'edit' | 'display'
+      layout?: Record<string, unknown>
+      gridSize?: number
+      customNodeTypes?: Record<string, EditorNodeOptions>
+    } = {},
   ): Graph {
-    const { mode = 'edit', layout: customLayout, gridSize = 20 } = options
+    const { mode = 'edit', layout: customLayout, gridSize = 20, customNodeTypes } = options
 
     if (graphInstance.value) {
       graphInstance.value.destroy()
       graphInstance.value = null
     }
 
-    // 注册节点（矩形 / 圆形，均基于内置形状增强）
+    // 注册内置形状（矩形 / 圆形 / 菱形），确保新建时默认回退类型可用
     registerRectNode()
     registerCircleNode()
+    registerDiamondNode()
+
+    // 合并外壳注入的自定义节点形状（key=typeName，已注册不会重复）
+    if (customNodeTypes) {
+      Object.values(customNodeTypes).forEach((opts) => registerEditorNode(opts))
+    }
 
     const isEditMode = mode === 'edit'
     const layoutConfig = customLayout || DEFAULT_LAYOUT
@@ -138,10 +159,19 @@ export function useGraphInstance(): UseGraphInstanceReturn {
 
     graph.clear()
 
-    const nodeType = nodeShape === 'circle' ? CIRCLE_NODE_TYPE : RECT_NODE_TYPE
+    // 全局默认形状；未显式传入时回退内核默认（矩形）
+    const effectiveShape = nodeShape ?? 'rect'
 
     // 转换节点数据
     const nodes = data.nodes.map((node) => {
+      const semanticType = node.type
+      // 自定义（非预设）形状锁定：始终使用其自身 type，不随全局切换变化
+      const isCustom = !!semanticType && !isPresetShape(semanticType)
+      const resolvedType = isCustom ? resolveNodeType(semanticType) : resolveNodeType(effectiveShape)
+      // 语义类型落库到 model.nodeType，供 getCurrentData 还原（保证切换可递归生效）
+      const storedSemantic = isCustom
+        ? semanticType
+        : (semanticType && isPresetShape(semanticType) ? semanticType : effectiveShape)
       return {
         id: node.id,
         label: node.label,
@@ -149,10 +179,10 @@ export function useGraphInstance(): UseGraphInstanceReturn {
         y: node.fy ?? node.y,
         fx: node.fx,
         fy: node.fy,
-        type: nodeType,
+        type: resolvedType,
         style: node.style || DEFAULT_NODE_STYLE,
         properties: node.properties,
-        nodeType: node.type,
+        nodeType: storedSemantic,
       }
     })
 
@@ -193,7 +223,7 @@ export function useGraphInstance(): UseGraphInstanceReturn {
         fx: (n.fx ?? n.x) as number | undefined,
         fy: (n.fy ?? n.y) as number | undefined,
         properties: (n.properties as Record<string, unknown>) || {},
-        type: (n.type as string) || RECT_NODE_TYPE,
+        type: (n.nodeType as string) || toSemanticType(n.type as string) || 'rect',
         style: (n.style as Record<string, unknown>) || {},
       }
     })

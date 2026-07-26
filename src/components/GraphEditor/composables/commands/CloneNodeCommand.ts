@@ -7,7 +7,7 @@ import type { Graph } from '@antv/g6'
 import { cloneDeep } from 'lodash-es'
 import type { ICommand, Operation } from '../../types/operations'
 import type { NodeData } from '../../types/graph'
-import { RECT_NODE_TYPE } from '../graphConfig'
+import { resolveNodeType, toSemanticType } from '../graphConfig'
 
 export class CloneNodeCommand implements ICommand {
   description: string
@@ -30,6 +30,9 @@ export class CloneNodeCommand implements ICommand {
     if (!src) return
     const m = src.getModel() as Record<string, unknown>
 
+    // 取源节点的语义类型（nodeType 优先，否则由内部名还原），保证克隆节点也跟随全局形状切换
+    const semanticType = (m.nodeType as string) || toSemanticType(m.type as string)
+
     const x = ((m.x as number) || 0) + this.offset
     const y = ((m.y as number) || 0) + this.offset
 
@@ -40,7 +43,7 @@ export class CloneNodeCommand implements ICommand {
       y,
       fx: x,
       fy: y,
-      type: (m.type as string) || RECT_NODE_TYPE,
+      type: resolveNodeType(semanticType),
       properties: cloneDeep((m.properties as Record<string, unknown>) || {}),
       style: cloneDeep((m.style as Record<string, unknown>) || {}),
     }
@@ -53,6 +56,7 @@ export class CloneNodeCommand implements ICommand {
       fx: this.snapshot.fx,
       fy: this.snapshot.fy,
       type: this.snapshot.type,
+      nodeType: semanticType,
       properties: this.snapshot.properties,
       style: this.snapshot.style,
     })

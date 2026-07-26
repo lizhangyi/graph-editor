@@ -39,6 +39,7 @@
           :mode="mode"
           :storage="storageAdapter"
           :node-shape="nodeShape"
+          :custom-node-types="customNodeTypes"
           :selected-node-id="selectedNodeId"
           @node-click="handleNodeClick"
           @update:selectedNodeId="selectedNodeId = $event"
@@ -46,7 +47,7 @@
           @contextmenu="handleContextMenu"
           @node-hover="handleNodeHover"
           @ready="handleReady"
-          :show-node-tooltip="showTooltip"
+          :show-tooltip="showTooltip"
         />
       </div>
 
@@ -275,6 +276,8 @@
               <select class="graph-demo__select" v-model="nodeShape" :disabled="mode !== 'edit'">
                 <option value="rect">矩形</option>
                 <option value="circle">圆形</option>
+                <option value="diamond">菱形</option>
+                <option value="graph-editor-triangle">自定义三角形</option>
               </select>
             </div>
             <div class="graph-demo__more-row">
@@ -438,6 +441,9 @@ import type { NodeData, EdgeData, EdgeStyle, GraphData } from '@/components/Grap
 import type { StorageAdapter } from '@/components/GraphEditor/types/adapter'
 import type { Operation } from '@/components/GraphEditor/types/operations'
 import { applyOperations } from '@/components/GraphEditor/utils/patch'
+import {
+  type EditorNodeOptions,
+} from '@/components/GraphEditor/composables/registerGraphNodes'
 
 // ==================== Refs ====================
 
@@ -445,7 +451,7 @@ const graphEditorRef = ref<InstanceType<typeof GraphEditor>>()
 const mode = ref<'edit' | 'display'>('edit')
 const selectedNodeId = ref<string | null>(null)
 const selectedEdgeType = ref<'line' | 'quadratic' | 'cubic'>('line')
-const nodeShape = ref<'rect' | 'circle'>('rect')
+const nodeShape = ref<string>('rect')
 /** 侧栏页签：属性 / 更多 */
 const activeTab = ref<'properties' | 'more'>('properties')
 const exportedImage = ref('')
@@ -536,7 +542,7 @@ const PLAYGROUND_STATE_KEY = 'graph-editor-demo-state'
 interface PlaygroundState {
   mode: 'edit' | 'display'
   selectedEdgeType: 'line' | 'quadratic' | 'cubic'
-  nodeShape: 'rect' | 'circle'
+  nodeShape: string
   showTooltip: boolean
 }
 
@@ -625,6 +631,48 @@ const storageAdapter: StorageAdapter = {
 }
 
 /**
+ * 演示「外壳注入自定义节点形状」的扩展点（不修改组件内核）。
+ *
+ * 这里用纯 prop 方式注入一个三角形节点：调用内核导出的 createEditorNodeConfig
+ * 工厂，只需提供几何（path 三角形 + 锚点位置），即可自动获得锚点 + 四态高亮，
+ * 与内置节点一致支持拖拽建边与搜索/路径高亮。
+ *
+ * key 即该形状的 G6 注册名（同时作为 node.type / nodeShape 的取值）。
+ */
+const triangleNodeOptions: EditorNodeOptions = {
+  typeName: 'graph-editor-triangle',
+  mainShapeName: 'node-triangle',
+  mainShapeType: 'path',
+  defaultSize: 48,
+  geometry: (size) => {
+    const half = size / 2
+    // 等边三角形：顶点朝上
+    const path = [
+      ['M', 0, -half],
+      ['L', half, half],
+      ['L', -half, half],
+      ['Z'],
+    ]
+      .map((seg) => seg.join(' '))
+      .join(' ')
+    return {
+      mainAttrs: { path },
+      labelAttrs: { x: 0, y: half / 2, fill: '#ffffff', textBaseline: 'middle' },
+      anchorPositions: [
+        { name: 'anchor-top', x: 0, y: -half },
+        { name: 'anchor-bottom', x: 0, y: half },
+        { name: 'anchor-left', x: -half, y: 0 },
+        { name: 'anchor-right', x: half, y: 0 },
+      ],
+    }
+  },
+}
+
+const customNodeTypes: Record<string, EditorNodeOptions> = {
+  [triangleNodeOptions.typeName]: triangleNodeOptions,
+}
+
+/**
  * 预设初始数据
  */
 function getDefaultData(): GraphData {
@@ -650,6 +698,15 @@ function getDefaultData(): GraphData {
         x: 400,
         y: 400,
         properties: { version: '4.8', type: 'library' },
+      },
+      {
+        id: 'node-4',
+        label: '自定义三角形',
+        x: 650,
+        y: 380,
+        // 显式指定 type 为注入的自定义形状（与 nodeShape 无关，优先使用）
+        type: 'graph-editor-triangle',
+        properties: { type: 'custom-shape', note: '经 customNodeTypes 注入' },
       },
     ],
     edges: [

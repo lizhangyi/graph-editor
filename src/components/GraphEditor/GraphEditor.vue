@@ -70,7 +70,8 @@ import {
   ReverseEdgeCommand,
 } from './composables/commands'
 import { useGraphSync } from './composables/useGraphSync'
-import { RECT_NODE_TYPE, CIRCLE_NODE_TYPE, DEFAULT_EDGE_STYLE } from './composables/graphConfig'
+import { DEFAULT_EDGE_STYLE, toSemanticType } from './composables/graphConfig'
+import { type EditorNodeOptions } from './composables/registerGraphNodes'
 import { generateId } from './utils/idGenerator'
 import type { NodeData, EdgeData, GraphData, EdgeType } from './types/graph'
 import type { StorageAdapter } from './types/adapter'
@@ -97,8 +98,18 @@ const props = withDefaults(
     showZoomControls?: boolean
     /** 网格大小（0 表示不显示网格） */
     gridSize?: number
-    /** 节点形状：rect 圆角矩形 / circle 圆形 */
-    nodeShape?: 'rect' | 'circle'
+    /**
+     * 节点形状：内置 'rect' | 'circle' | 'diamond'，或经 customNodeTypes 注入的
+     * 自定义形状 typeName。数据节点自带 type 时优先使用节点自身类型。
+     */
+    nodeShape?: string
+    /**
+     * 外壳注入的自定义节点形状（扩展点）。
+     * key = 该形状的 G6 注册名（同时作为 node.type / nodeShape 的取值），
+     * value = EditorNodeOptions（主形状 name/类型/尺寸/几何）。
+     * 经工厂注册后自动获得锚点 + 四态高亮，与内置节点一致支持拖拽建边与搜索高亮。
+     */
+    customNodeTypes?: Record<string, EditorNodeOptions>
     /** 是否启用 tooltip（默认开启） */
     showTooltip?: boolean
   }>(),
@@ -120,6 +131,9 @@ const props = withDefaults(
     }),
   },
 )
+
+/** 当前激活的全局节点形状（随 setNodeShape / props.nodeShape 变化）；新增节点默认采用此形状 */
+const activeShape = ref<string>(props.nodeShape)
 
 // ==================== Emits ====================
 
@@ -276,13 +290,19 @@ async function initGraph(): Promise<void> {
       canvasWrapperRef.value,
       rect.width,
       rect.height,
-      { mode: props.mode, layout: props.layout, gridSize: props.gridSize },
+      {
+        mode: props.mode,
+        layout: props.layout,
+        gridSize: props.gridSize,
+        customNodeTypes: props.customNodeTypes,
+      },
     )
 
     // 绑定事件
     bindGraphEvents(graph)
 
     // 渲染数据
+    activeShape.value = props.nodeShape
     renderData(data, props.nodeShape)
 
     // 初始化 Minimap
@@ -874,7 +894,8 @@ function addNode(data: Partial<NodeData> & { id?: string }): string {
     fy: snap(data.fy),
     properties: data.properties || {},
     style: data.style,
-    type: data.type || (props.nodeShape === 'circle' ? CIRCLE_NODE_TYPE : RECT_NODE_TYPE),
+    // 尊重调用方指定的语义 type；无则跟随当前激活形状（setNodeShape 之后也会随之变化）
+    type: data.type || activeShape.value,
   }
 
   const command = new AddNodeCommand(graph, nodeData)
@@ -974,7 +995,7 @@ function getSelectedItems(): { nodes: NodeData[]; edges: EdgeData[] } {
       fx: (m.fx ?? m.x) as number | undefined,
       fy: (m.fy ?? m.y) as number | undefined,
       properties: (m.properties as Record<string, unknown>) || {},
-      type: (m.type as string) || RECT_NODE_TYPE,
+      type: (m.nodeType as string) || toSemanticType(m.type as string) || 'rect',
       style: (m.style as Record<string, unknown>) || {},
     }
   })
@@ -1133,10 +1154,12 @@ function forceLayoutExpose(): void {
 }
 
 /**
- * 切换节点形状（圆形 / 矩形）
+ * 切换全局节点形状（rect / circle / diamond / 自定义 typeName）。
+ * 规则：自定义注入形状（非预设）锁定不变；预设形状（rect/circle/diamond）及未指定形状的节点跟随切换。
  */
-function setNodeShape(shape: 'rect' | 'circle'): void {
+function setNodeShape(shape: string): void {
   if (!graphInstance.value) return
+  activeShape.value = shape
   const data = getCurrentData()
   renderData(data, shape)
 }
@@ -1441,6 +1464,7 @@ watch(
   () => props.nodeShape,
   (newShape) => {
     if (graphReady.value && graphInstance.value) {
+      activeShape.value = newShape
       const data = getCurrentData()
       renderData(data, newShape)
     }

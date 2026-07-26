@@ -73,7 +73,8 @@ function handleReady(graph: unknown) {
 | `showMinimap` | `boolean` | `true` | - | 是否显示缩略图 |
 | `showZoomControls` | `boolean` | `true` | - | 是否显示缩放控件 |
 | `gridSize` | `number` | `20` | - | 网格大小（px）；`0` 关闭网格；新建节点坐标自动吸附 |
-| `nodeShape` | `'rect' \| 'circle'` | `'rect'` | - | 默认节点形状（全局统一）；新建节点跟随此形状 |
+| `nodeShape` | `string` | `'rect'` | - | 默认节点形状（全局统一）；内置 `'rect' \| 'circle' \| 'diamond'`，或经 `customNodeTypes` 注入的自定义形状 `typeName`。新建节点跟随此形状；节点数据自带 `type` 时优先使用自身类型 |
+| `customNodeTypes` | `Record<string, EditorNodeOptions>` | - | - | **自定义节点形状扩展点**：外壳注入任意形状（key = G6 注册名，同时作为 `node.type` / `nodeShape` 取值）。经内核工厂注册后自动获得锚点 + 四态高亮，与内置节点一致支持拖拽建边与搜索/路径高亮（见「自定义节点形状」） |
 | `showTooltip` | `boolean` | `true` | - | 是否在悬浮节点时 emit `nodeHover` 事件；**tooltip 的渲染由外壳完成**（见 `nodeHover`） |
 
 ## Emits
@@ -128,7 +129,7 @@ function handleReady(graph: unknown) {
 
 | 方法 | 参数 | 返回值 | 说明 |
 |------|------|--------|------|
-| `setNodeShape(shape)` | `'rect' \| 'circle'` | `void` | 全局切换节点形状（重渲染所有节点） |
+| `setNodeShape(shape)` | `string` | `void` | 全局切换节点回退形状（`rect` / `circle` / `diamond` / 自定义 `typeName`）；仅影响未显式带 `type` 的节点 |
 | `setEdgeType(type)` | `'line' \| 'quadratic' \| 'cubic'` | `void` | 全局切换所有边类型；仅对类型变化的边生成命令，**一次撤销** |
 
 ### 搜索 / 路径
@@ -152,6 +153,78 @@ function handleReady(graph: unknown) {
 | `refresh()` | - | `Promise<void>` | 重新加载数据（销毁并重初始化） |
 | `exportImage(config?)` | `{ backgroundColor?: string; padding?: number \| number[] }` | `Promise<string>` | 导出当前画布为 PNG，返回 dataURL |
 | `toggleGrid()` | - | `void` | 切换网格背景显示 |
+
+## 自定义节点形状（扩展点）
+
+内核内置 `rect` / `circle` / `diamond` 三种形状。如果你的业务需要一套全新的节点外观（如六边形、图片节点、状态机等），**无需 fork 内核**——只需提供几何差异，经 `props.customNodeTypes` 注入即可。内核会为你自动注册，并复用锚点 + 标签 + 四态高亮（hover / selected / search-highlight / path-highlight），从而与内置节点一样支持拖拽建边与搜索/路径高亮。
+
+核心工厂已导出：
+
+```ts
+import { createEditorNodeConfig, type EditorNodeOptions } from '@/components/GraphEditor/composables/registerGraphNodes'
+```
+
+`EditorNodeOptions` 只需描述「几何差异」，其余逻辑由工厂共用：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `typeName` | `string` | 注册到 G6 的形状名（**同时作为 `node.type` / `nodeShape` 的取值**） |
+| `mainShapeName` | `string` | 主形状的内部 name（用于 `findAllByName` 定位，任意唯一串即可） |
+| `mainShapeType` | `string` | G6 基础形状类型，如 `rect` / `circle` / `path` / `marker` |
+| `defaultSize` | `number` | 默认尺寸（矩形=高度，圆形/多边形=外接边长） |
+| `geometry(size, label)` | `(size, label) => EditorNodeGeometry` | 给定尺寸/标签返回主形状属性、标签属性、四锚点位置 |
+
+### 最小示例：注入一个三角形节点
+
+```vue
+<script setup lang="ts">
+import GraphEditor from '@/components/GraphEditor/GraphEditor.vue'
+import {
+  createEditorNodeConfig,
+  type EditorNodeOptions,
+} from '@/components/GraphEditor/composables/registerGraphNodes'
+
+const triangle: EditorNodeOptions = {
+  typeName: 'graph-editor-triangle',
+  mainShapeName: 'node-triangle',
+  mainShapeType: 'path',
+  defaultSize: 48,
+  geometry: (size) => {
+    const half = size / 2
+    const path = [
+      ['M', 0, -half], ['L', half, half], ['L', -half, half], ['Z'],
+    ].map((s) => s.join(' ')).join(' ')
+    return {
+      mainAttrs: { path },
+      labelAttrs: { x: 0, y: half / 2, fill: '#fff', textBaseline: 'middle' },
+      anchorPositions: [
+        { name: 'anchor-top', x: 0, y: -half },
+        { name: 'anchor-bottom', x: 0, y: half },
+        { name: 'anchor-left', x: -half, y: 0 },
+        { name: 'anchor-right', x: half, y: 0 },
+      ],
+    }
+  },
+}
+
+const customNodeTypes = { [triangle.typeName]: triangle }
+</script>
+
+<template>
+  <GraphEditor
+    mode="edit"
+    :storage="adapter"
+    :custom-node-types="customNodeTypes"
+    node-shape="graph-editor-triangle"
+  />
+</template>
+```
+
+使用要点：
+
+- **让节点使用自定义形状**：要么给节点数据写 `type: 'graph-editor-triangle'`（优先于 `nodeShape`），要么把 `node-shape` 设为该 `typeName`（作为全局回退形状）。
+- **名称一致性**：`customNodeTypes` 的 key 必须与 `EditorNodeOptions.typeName` 一致，否则渲染时 `type` 解析不到注册名，节点会回退为默认矩形。
+- **锚点命名**：`anchorPositions` 的 `name` 必须为 `anchor-top` / `anchor-bottom` / `anchor-left` / `anchor-right`——拖拽建边依赖命中这四个锚点。
 
 ## StorageAdapter 示例
 
@@ -225,7 +298,7 @@ GraphEditor/
 │   ├── useGraphSync.ts      # 数据同步（防抖/重试）
 │   ├── graphConfig.ts       # 节点/边类型、默认样式、布局、模式常量
 │   ├── gridOverlay.ts       # 网格背景叠加层
-│   ├── registerGraphNodes.ts# 内置 rect/circle 节点注册（含锚点/状态）
+│   ├── registerGraphNodes.ts# rect/circle/diamond 节点注册 + createEditorNodeConfig 扩展工厂（导出）
 │   └── commands/            # 命令模式实现
 │       ├── ICommand.ts      # 命令接口
 │       ├── AddNodeCommand.ts / DeleteNodeCommand.ts

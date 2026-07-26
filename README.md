@@ -53,7 +53,8 @@
 ### 组件内核能力
 
 - **双模式**：`edit`（可编辑）/ `display`（只读展示），交互行为自动切换。
-- **节点编辑**：增 / 删 / 改、克隆、固定位置（pin，脱离力导向）、矩形 / 圆形切换、网格吸附。
+- **节点编辑**：增 / 删 / 改、克隆、固定位置（pin，脱离力导向）、矩形 / 圆形 / 菱形切换、网格吸附。
+- **自定义节点形状**：内置 `rect` / `circle` / `diamond`，并通过 `customNodeTypes` 扩展点支持注入任意形状（见「自定义节点形状」）。
 - **边编辑**：增 / 删 / 改、反转方向、同方向去重、反向自动转为双向边；线型支持直线 / 二次 / 三次贝塞尔。
 - **撤销 / 重做**：全局统一命令栈（上限 50 步），`Ctrl+Z` / `Ctrl+Y`。
 - **批量操作**：Shift 多选，批量填充色、批量删除，聚合为一条组合命令「一次撤销」。
@@ -131,7 +132,7 @@ graph-editor/
             │   ├── useGraphSync.ts      # 数据同步（防抖/重试/409 冲突）
             │   ├── graphConfig.ts       # 共享常量与默认配置（样式/布局/模式/节点类型）
             │   ├── gridOverlay.ts       # 网格背景叠加层（CSS 渐变 + 坐标吸附）
-            │   ├── registerGraphNodes.ts# 内置 rect/circle 增强（锚点/标签/高亮态）
+            │   ├── registerGraphNodes.ts# rect/circle/diamond 增强 + createEditorNodeConfig 扩展工厂（可注入自定义形状）
             │   └── commands/            # 命令实现
             │       ├── index.ts
             │       ├── AddNodeCommand / DeleteNodeCommand / UpdateNodeCommand
@@ -207,9 +208,11 @@ interface StorageAdapter {
 - 服务端返回 **409** 视为乐观锁冲突（version 不匹配），触发 `onConflict` 回调由外部 `load()` 刷新。
 - `patch.ts` 的 `applyOperations(data, ops)` 以**不可变**方式（cloneDeep）把增量合并到全量数据，适配器可借此在本地落地。
 
-### 3. 节点增强（基于 G6 内置形状）
+### 3. 节点增强与可注入形状（基于 G6 内置形状）
 
-`registerGraphNodes.ts` 对 G6 内置 `rect` / `circle` 做增强：额外绘制 4 个连接锚点、文字标签，并统一处理 `hover / selected / search-highlight / path-highlight` 高亮态。之所以必须自定义注册，是因为拖拽建边依赖锚点命中检测，内置类型不含这些锚点。
+`registerGraphNodes.ts` 对 G6 内置 `rect` / `circle` / `diamond` 做增强：额外绘制 4 个连接锚点、文字标签，并统一处理 `hover / selected / search-highlight / path-highlight` 高亮态。之所以必须自定义注册，是因为拖拽建边依赖锚点命中检测，内置类型不含这些锚点。
+
+同一份 `createEditorNodeConfig` 工厂**已导出**为扩展点：外壳只需提供几何差异（`EditorNodeOptions`），经 `props.customNodeTypes` 注入即可获得自带锚点 + 高亮的新形状，无需 fork 内核。详见[组件文档「自定义节点形状」](src/components/GraphEditor/README.md#自定义节点形状扩展点)。
 
 ### 4. 网格与吸附
 
@@ -299,13 +302,40 @@ function onNodeHover(p: { id: string; label: string; properties: Record<string, 
 - `tooltip` 与右键菜单**必须**由外壳渲染：内核只发 `nodeHover` / `contextmenu` 事件，不渲染这些 DOM。
 - 选择态由内核维护并通过 `selectionChange` / `update:selectedNodeId` 广播，外壳据此驱动批量工具栏与详情面板，不要自行维护一份选择状态。
 
+### 自定义节点形状（注入扩展点）
+
+若内置的 `rect` / `circle` / `diamond` 不满足业务，可经 `props.customNodeTypes` 注入任意形状，无需修改内核。核心是内核导出的 `createEditorNodeConfig` 工厂——你只需提供几何差异（主形状类型、尺寸、锚点位置、标签位置），内核自动注册并复用锚点 + 四态高亮，注入的形状与内置节点一样支持拖拽建边与搜索/路径高亮。
+
+```vue
+<script setup lang="ts">
+import GraphEditor from '@/components/GraphEditor/GraphEditor.vue'
+import { createEditorNodeConfig, type EditorNodeOptions }
+  from '@/components/GraphEditor/composables/registerGraphNodes'
+
+const hex: EditorNodeOptions = {
+  typeName: 'graph-editor-hexagon',  // 同时作为 node.type / nodeShape 取值
+  mainShapeName: 'node-hex',
+  mainShapeType: 'path',
+  defaultSize: 50,
+  geometry: (size) => ({ /* 六边形 path + 四锚点 */ }),
+}
+const customNodeTypes = { [hex.typeName]: hex }
+</script>
+
+<template>
+  <GraphEditor mode="edit" :storage="storage" :custom-node-types="customNodeTypes" node-shape="graph-editor-hexagon" />
+</template>
+```
+
+> 完整类型说明、最小可运行示例与注意事项见[组件文档「自定义节点形状」](src/components/GraphEditor/README.md#自定义节点形状扩展点)。
+
 ---
 
 ## 核心组件 API 概览
 
 > 完整 Props / Emits / 方法签名见 [`src/components/GraphEditor/README.md`](src/components/GraphEditor/README.md)。
 
-**Props（节选）**：`mode`（edit/display）、`storage`（StorageAdapter，必填）、`layout`、`nodeShape`（rect/circle）、`gridSize`、`showMinimap`、`showZoomControls`、`showTooltip` 等。
+**Props（节选）**：`mode`（edit/display）、`storage`（StorageAdapter，必填）、`layout`、`nodeShape`（rect/circle/diamond/自定义 typeName）、`customNodeTypes`（注入自定义形状）、`gridSize`、`showMinimap`、`showZoomControls`、`showTooltip` 等。
 
 **Expose API（父组件通过 `ref` 调用，均经命令系统可撤销）**：
 
